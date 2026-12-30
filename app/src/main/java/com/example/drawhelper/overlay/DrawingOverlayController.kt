@@ -1,7 +1,8 @@
 package com.example.drawhelper.overlay
 
 import android.content.Context
-import android.graphics.Path
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
 import android.view.ContextThemeWrapper
@@ -14,10 +15,10 @@ import com.example.drawhelper.R
 import com.google.android.material.button.MaterialButton
 
 /**
- * 封装一次圈画结果，包含红线路径、线宽以及画板在屏幕上的位置偏移
+ * 封装一次圈画结果，包含带颜色的路径、线宽以及画板在屏幕上的位置偏移
  */
 data class DrawingResult(
-    val strokes: List<Path>,
+    val strokes: List<ColoredStroke>,
     val strokeWidthPx: Float,
     val offsetX: Int,
     val offsetY: Int,
@@ -26,7 +27,7 @@ data class DrawingResult(
 )
 
 /**
- * 全屏透明画板控制器：管理 WindowManager 悬浮层的显示、隐藏与底部按钮事件
+ * 全屏透明画板控制器：管理双色切换与底部按钮事件
  */
 class DrawingOverlayController(
     private val context: Context,
@@ -44,10 +45,38 @@ class DrawingOverlayController(
         val view = LayoutInflater.from(themedContext).inflate(R.layout.view_drawing_overlay, null)
 
         val drawingView = view.findViewById<DrawingOverlayView>(R.id.drawingView)
+        val btnColorRed = view.findViewById<MaterialButton>(R.id.btnColorRed)
+        val btnColorBlue = view.findViewById<MaterialButton>(R.id.btnColorBlue)
         val btnUndo = view.findViewById<MaterialButton>(R.id.btnUndo)
         val btnClear = view.findViewById<MaterialButton>(R.id.btnClear)
         val btnCancel = view.findViewById<MaterialButton>(R.id.btnCancel)
         val btnNext = view.findViewById<MaterialButton>(R.id.btnNext)
+
+        val borderPx = (3 * context.resources.displayMetrics.density).toInt()
+        val whiteColor = ColorStateList.valueOf(Color.WHITE)
+
+        fun updateColorButtons(isRedSelected: Boolean) {
+            btnColorRed.strokeWidth = if (isRedSelected) borderPx else 0
+            btnColorRed.strokeColor = whiteColor
+            btnColorRed.alpha = if (isRedSelected) 1.0f else 0.55f
+
+            btnColorBlue.strokeWidth = if (!isRedSelected) borderPx else 0
+            btnColorBlue.strokeColor = whiteColor
+            btnColorBlue.alpha = if (!isRedSelected) 1.0f else 0.55f
+        }
+
+        // 默认使用红笔（圈出参考整体）
+        drawingView.setStrokeColor(DrawingOverlayView.COLOR_RED)
+        updateColorButtons(isRedSelected = true)
+
+        btnColorRed.setOnClickListener {
+            drawingView.setStrokeColor(DrawingOverlayView.COLOR_RED)
+            updateColorButtons(isRedSelected = true)
+        }
+        btnColorBlue.setOnClickListener {
+            drawingView.setStrokeColor(DrawingOverlayView.COLOR_BLUE)
+            updateColorButtons(isRedSelected = false)
+        }
 
         btnUndo.setOnClickListener { drawingView.undo() }
         btnClear.setOnClickListener { drawingView.clear() }
@@ -57,10 +86,9 @@ class DrawingOverlayController(
         }
         btnNext.setOnClickListener {
             if (!drawingView.hasStrokes()) {
-                Toast.makeText(context, "请先用红线圈出需要修改的部位", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "请先用红笔或蓝笔圈出画面区域", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            // 记录画板在物理屏幕上的实际偏移，保证后续红线合成到截屏上完全对齐
             val loc = IntArray(2)
             drawingView.getLocationOnScreen(loc)
             val result = DrawingResult(
@@ -85,7 +113,6 @@ class DrawingOverlayController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            // 适配平板全面屏/挖孔屏，铺满整个屏幕
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -97,7 +124,6 @@ class DrawingOverlayController(
         isAdded = true
     }
 
-    /** 彻底关闭并移除画板 */
     fun remove() {
         if (isAdded && rootView != null) {
             runCatching { windowManager.removeView(rootView) }
