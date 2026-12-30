@@ -1,1 +1,8 @@
 
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 对应 context.cacheDir/captures/ 目录，无需外部存储权限 -->
+    <cache-path
+        name="captures"
+        path="captures/" />
+</paths>
