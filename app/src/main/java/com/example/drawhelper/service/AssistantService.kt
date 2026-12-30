@@ -19,16 +19,19 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
+import com.example.drawhelper.overlay.DrawingOverlayController
+import com.example.drawhelper.overlay.DrawingResult
 import com.example.drawhelper.overlay.FloatingBallController
 import com.example.drawhelper.ui.MainActivity
 
 /**
- * 核心前台服务：持有 MediaProjection 会话，并管理悬浮球（后续还会调度画板与截屏）
+ * 核心前台服务：持有 MediaProjection 会话，串联悬浮球与全屏画板
  */
 class AssistantService : Service() {
 
     private var mediaProjection: MediaProjection? = null
     private var floatingBallController: FloatingBallController? = null
+    private var drawingOverlayController: DrawingOverlayController? = null
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -76,15 +79,28 @@ class AssistantService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            // Android 14+ 强制要求注册 Callback
             projection.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
             mediaProjection = projection
         }
 
-        // 3. 显示悬浮球
+        // 3. 初始化画板控制器
+        if (drawingOverlayController == null) {
+            drawingOverlayController = DrawingOverlayController(
+                context = this,
+                onCancel = {
+                    floatingBallController?.setVisible(true)
+                },
+                onConfirm = { result ->
+                    handleDrawingConfirmed(result)
+                }
+            )
+        }
+
+        // 4. 显示悬浮球，点击后打开全屏透明画板
         if (floatingBallController == null) {
             floatingBallController = FloatingBallController(this) {
-                Toast.makeText(this, "悬浮球点击成功！下一步将打开画板", Toast.LENGTH_SHORT).show()
+                floatingBallController?.setVisible(false)
+                drawingOverlayController?.show()
             }
         }
         floatingBallController?.show()
@@ -93,8 +109,20 @@ class AssistantService : Service() {
         return START_NOT_STICKY
     }
 
+    /** 画板点击“下一步”后的处理（第三步会在这里接入截屏与红圈合成） */
+    private fun handleDrawingConfirmed(result: DrawingResult) {
+        Toast.makeText(
+            this,
+            "已确认圈选（共 ${result.strokes.size} 笔）！第三步将接入截屏合成",
+            Toast.LENGTH_SHORT
+        ).show()
+        floatingBallController?.setVisible(true)
+    }
+
     override fun onDestroy() {
         isRunning = false
+        drawingOverlayController?.remove()
+        drawingOverlayController = null
         floatingBallController?.remove()
         floatingBallController = null
         mediaProjection?.unregisterCallback(projectionCallback)
