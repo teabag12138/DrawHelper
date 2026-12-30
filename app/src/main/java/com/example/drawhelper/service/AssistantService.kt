@@ -19,7 +19,6 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
-import com.example.drawhelper.R
 import com.example.drawhelper.overlay.FloatingBallController
 import com.example.drawhelper.ui.MainActivity
 
@@ -33,7 +32,6 @@ class AssistantService : Service() {
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            // 如果用户在系统状态栏手动停止了屏幕共享，自动关闭服务
             Toast.makeText(applicationContext, "截屏权限已停止，悬浮球已关闭", Toast.LENGTH_SHORT).show()
             stopSelf()
         }
@@ -86,7 +84,6 @@ class AssistantService : Service() {
         // 3. 显示悬浮球
         if (floatingBallController == null) {
             floatingBallController = FloatingBallController(this) {
-                // 第一步先弹提示验证点击正常；第二步这里会改成打开全屏透明画板
                 Toast.makeText(this, "悬浮球点击成功！下一步将打开画板", Toast.LENGTH_SHORT).show()
             }
         }
@@ -137,4 +134,15 @@ class AssistantService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "draw_helper_
+        private const val CHANNEL_ID = "draw_helper_service_channel"
+        private const val NOTIFICATION_ID = 1001
+
+        const val ACTION_STOP = "com.example.drawhelper.ACTION_STOP"
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+    }
+}
