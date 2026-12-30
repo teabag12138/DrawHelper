@@ -10,7 +10,15 @@ import android.view.MotionEvent
 import android.view.View
 
 /**
- * 全屏透明红线画板 View，支持触控笔和手指流畅圈画
+ * 带颜色的单笔路径
+ */
+data class ColoredStroke(
+    val path: Path,
+    val color: Int
+)
+
+/**
+ * 全屏透明双色画板 View：支持红笔（参考整体）与蓝笔（强调修改部位）
  */
 class DrawingOverlayView @JvmOverloads constructor(
     context: Context,
@@ -18,31 +26,38 @@ class DrawingOverlayView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    // 线宽：约 5dp，平板高分屏上红圈清晰醒目
     val strokeWidthPx: Float = 5f * resources.displayMetrics.density
 
+    private var currentColor: Int = COLOR_RED
+
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FFFF2D2D")
+        color = currentColor
         style = Paint.Style.STROKE
         strokeWidth = strokeWidthPx
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
-    // 已经画完的每一笔（用列表模拟栈，方便撤销）
-    private val strokes = mutableListOf<Path>()
-
-    // 正在画的当前这一笔
+    private val strokes = mutableListOf<ColoredStroke>()
     private var currentPath: Path? = null
     private var lastX = 0f
     private var lastY = 0f
 
+    /** 切换当前画笔颜色 */
+    fun setStrokeColor(color: Int) {
+        currentColor = color
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        for (path in strokes) {
+        for (stroke in strokes) {
+            strokePaint.color = stroke.color
+            canvas.drawPath(stroke.path, strokePaint)
+        }
+        currentPath?.let { path ->
+            strokePaint.color = currentColor
             canvas.drawPath(path, strokePaint)
         }
-        currentPath?.let { canvas.drawPath(it, strokePaint) }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -60,7 +75,6 @@ class DrawingOverlayView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_MOVE -> {
-                // 使用二阶贝塞尔曲线让触控笔线条更顺滑
                 currentPath?.quadTo(lastX, lastY, (x + lastX) / 2f, (y + lastY) / 2f)
                 lastX = x
                 lastY = y
@@ -71,7 +85,7 @@ class DrawingOverlayView @JvmOverloads constructor(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 currentPath?.let { path ->
                     path.lineTo(x, y)
-                    strokes.add(path)
+                    strokes.add(ColoredStroke(path, currentColor))
                 }
                 currentPath = null
                 invalidate()
@@ -81,7 +95,6 @@ class DrawingOverlayView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    /** 撤销最后一笔 */
     fun undo() {
         if (strokes.isNotEmpty()) {
             strokes.removeAt(strokes.lastIndex)
@@ -89,16 +102,19 @@ class DrawingOverlayView @JvmOverloads constructor(
         }
     }
 
-    /** 清除全部线条 */
     fun clear() {
         strokes.clear()
         currentPath = null
         invalidate()
     }
 
-    /** 是否已经画了至少一笔 */
     fun hasStrokes(): Boolean = strokes.isNotEmpty()
 
-    /** 导出当前所有红线路径的副本，供截屏合成使用 */
-    fun exportStrokes(): List<Path> = strokes.map { Path(it) }
+    /** 导出所有带颜色的线条副本，供截屏合成使用 */
+    fun exportStrokes(): List<ColoredStroke> = strokes.map { ColoredStroke(Path(it.path), it.color) }
+
+    companion object {
+        val COLOR_RED: Int = Color.parseColor("#FFFF2D2D")
+        val COLOR_BLUE: Int = Color.parseColor("#FF2979FF")
+    }
 }
