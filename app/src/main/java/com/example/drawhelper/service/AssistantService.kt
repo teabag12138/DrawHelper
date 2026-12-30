@@ -19,19 +19,27 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
+import com.example.drawhelper.capture.ImageComposer
+import com.example.drawhelper.capture.ScreenCaptureManager
 import com.example.drawhelper.overlay.DrawingOverlayController
 import com.example.drawhelper.overlay.DrawingResult
 import com.example.drawhelper.overlay.FloatingBallController
+import com.example.drawhelper.overlay.PromptInputDialogController
+import com.example.drawhelper.share.AiShareHelper
 import com.example.drawhelper.ui.MainActivity
 
 /**
- * 核心前台服务：持有 MediaProjection 会话，串联悬浮球与全屏画板
+ * 核心前台服务：串联「悬浮球 -> 透明画板 -> 截屏合成 -> 悬浮输入框 -> 分享给 AI」完整流程
  */
 class AssistantService : Service() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var mediaProjection: MediaProjection? = null
     private var floatingBallController: FloatingBallController? = null
     private var drawingOverlayController: DrawingOverlayController? = null
+    private var promptInputController: PromptInputDialogController? = null
+    private var screenCaptureManager: ScreenCaptureManager? = null
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -79,11 +87,17 @@ class AssistantService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            projection.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
+            projection.registerCallback(projectionCallback, mainHandler)
             mediaProjection = projection
         }
 
-        // 3. 初始化画板控制器
+        // 3. 初始化各功能模块
+        if (screenCaptureManager == null) {
+            screenCaptureManager = ScreenCaptureManager(this)
+        }
+        if (promptInputController == null) {
+            promptInputController = PromptInputDialogController(this)
+        }
         if (drawingOverlayController == null) {
             drawingOverlayController = DrawingOverlayController(
                 context = this,
@@ -91,12 +105,12 @@ class AssistantService : Service() {
                     floatingBallController?.setVisible(true)
                 },
                 onConfirm = { result ->
-                    handleDrawingConfirmed(result)
+                    captureAndCompose(result)
                 }
             )
         }
 
-        // 4. 显示悬浮球，点击后打开全屏透明画板
+        // 4. 显示悬浮球，点击后隐藏悬浮球并打开全屏透明画板
         if (floatingBallController == null) {
             floatingBallController = FloatingBallController(this) {
                 floatingBallController?.setVisible(false)
@@ -109,22 +123,68 @@ class AssistantService : Service() {
         return START_NOT_STICKY
     }
 
-    /** 画板点击“下一步”后的处理（第三步会在这里接入截屏与红圈合成） */
-    private fun handleDrawingConfirmed(result: DrawingResult) {
-        Toast.makeText(
-            this,
-            "已确认圈选（共 ${result.strokes.size} 笔）！第三步将接入截屏合成",
-            Toast.LENGTH_SHORT
-        ).show()
-        floatingBallController?.setVisible(true)
+    /**
+     * 隐藏画板和悬浮球后延迟 120ms 截屏，合成红圈并弹出输入框
+     */
+    private fun captureAndCompose(drawingResult: DrawingResult) {
+        val projection = mediaProjection
+        if (projection == null) {
+            Toast.makeText(this, "截屏权限已失效，请重新启动服务", Toast.LENGTH_SHORT).show()
+            floatingBallController?.setVisible(true)
+            return
+        }
+
+        // 延迟 120ms 确保画板和按钮已经完全从屏幕上消失，再截取干净画面
+        mainHandler.postDelayed({
+            screenCaptureManager?.captureOnce(
+                mediaProjection = projection,
+                onSuccess = { screenshotBitmap ->
+                    // 在子线程合成红圈并保存 PNG，避免卡顿主线程
+                    Thread {
+                        try {
+                            val composedFile =
+                                ImageComposer.composeAndSave(this, screenshotBitmap, drawingResult)
+                            screenshotBitmap.recycle()
+
+                            mainHandler.post {
+                                promptInputController?.show(
+                                    imageFile = composedFile,
+                                    onCancel = {
+                                        floatingBallController?.setVisible(true)
+                                    },
+                                    onSend = { userQuestion ->
+                                        AiShareHelper.shareToAi(this, composedFile, userQuestion)
+                                        floatingBallController?.setVisible(true)
+                                    }
+                                )
+                            }
+                        } catch (e: Exception) {
+                            screenshotBitmap.recycle()
+                            mainHandler.post {
+                                Toast.makeText(this, "图片合成失败：${e.message}", Toast.LENGTH_SHORT).show()
+                                floatingBallController?.setVisible(true)
+                            }
+                        }
+                    }.start()
+                },
+                onError = { msg ->
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    floatingBallController?.setVisible(true)
+                }
+            )
+        }, 120L)
     }
 
     override fun onDestroy() {
         isRunning = false
+        promptInputController?.remove()
+        promptInputController = null
         drawingOverlayController?.remove()
         drawingOverlayController = null
         floatingBallController?.remove()
         floatingBallController = null
+        screenCaptureManager?.release()
+        screenCaptureManager = null
         mediaProjection?.unregisterCallback(projectionCallback)
         mediaProjection?.stop()
         mediaProjection = null
