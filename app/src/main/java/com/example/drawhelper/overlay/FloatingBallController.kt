@@ -27,19 +27,21 @@ class FloatingBallController(
     private var snapAnimator: ValueAnimator? = null
     private var isAdded = false
 
+    // 悬浮球直径（与 view_floating_ball.xml 保持一致）
+    private val ballSizeDp = 96
+
     fun show() {
         if (isAdded) {
             ballView?.visibility = View.VISIBLE
             return
         }
 
-        // Service 里加载 Material 组件时，需要包一层主题上下文
         val themedContext = ContextThemeWrapper(context, R.style.Theme_DrawHelper)
         val view = LayoutInflater.from(themedContext).inflate(R.layout.view_floating_ball, null)
 
         val marginPx = dpToPx(12)
         val (screenW, screenH) = getScreenSize()
-        val ballSizePx = dpToPx(56)
+        val ballSizePx = dpToPx(ballSizeDp)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -49,7 +51,6 @@ class FloatingBallController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            // 默认停靠在屏幕右侧中部
             x = screenW - ballSizePx - marginPx
             y = screenH / 2 - ballSizePx / 2
         }
@@ -61,12 +62,10 @@ class FloatingBallController(
         isAdded = true
     }
 
-    /** 截屏或打开画板时暂时隐藏，不销毁位置 */
     fun setVisible(visible: Boolean) {
         ballView?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
-    /** 彻底移除悬浮球 */
     fun remove() {
         snapAnimator?.cancel()
         snapAnimator = null
@@ -106,8 +105,8 @@ class FloatingBallController(
                     }
                     if (isDragging) {
                         val (screenW, screenH) = getScreenSize()
-                        val viewW = if (view.width > 0) view.width else dpToPx(56)
-                        val viewH = if (view.height > 0) view.height else dpToPx(56)
+                        val viewW = if (view.width > 0) view.width else dpToPx(ballSizeDp)
+                        val viewH = if (view.height > 0) view.height else dpToPx(ballSizeDp)
                         params.x = (startX + dx).coerceIn(0, (screenW - viewW).coerceAtLeast(0))
                         params.y = (startY + dy).coerceIn(0, (screenH - viewH).coerceAtLeast(0))
                         if (isAdded) {
@@ -131,10 +130,9 @@ class FloatingBallController(
         }
     }
 
-    /** 松手后平滑吸附到较近的屏幕左侧或右侧 */
     private fun snapToEdge(view: View, params: WindowManager.LayoutParams) {
         val (screenW, _) = getScreenSize()
-        val viewW = if (view.width > 0) view.width else dpToPx(56)
+        val viewW = if (view.width > 0) view.width else dpToPx(ballSizeDp)
         val marginPx = dpToPx(12)
         val centerX = params.x + viewW / 2
         val targetX = if (centerX < screenW / 2) {
