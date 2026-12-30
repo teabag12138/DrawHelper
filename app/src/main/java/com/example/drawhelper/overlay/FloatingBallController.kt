@@ -1,169 +1,134 @@
 package com.example.drawhelper.overlay
 
-import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.Toast
 import com.example.drawhelper.R
-import kotlin.math.abs
+import com.google.android.material.button.MaterialButton
 
 /**
- * 悬浮球控制器：负责创建、拖动、自动贴边、显示与隐藏
+ * 封装一次圈画结果，包含带颜色的路径、线宽以及画板在屏幕上的位置偏移
  */
-class FloatingBallController(
+data class DrawingResult(
+    val strokes: List<ColoredStroke>,
+    val strokeWidthPx: Float,
+    val offsetX: Int,
+    val offsetY: Int,
+    val viewWidth: Int,
+    val viewHeight: Int
+)
+
+/**
+ * 全屏透明画板控制器：管理双色切换与底部按钮事件
+ */
+class DrawingOverlayController(
     private val context: Context,
-    private val onBallClick: () -> Unit
+    private val onCancel: () -> Unit,
+    private val onConfirm: (DrawingResult) -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var ballView: View? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
-    private var snapAnimator: ValueAnimator? = null
+    private var rootView: View? = null
     private var isAdded = false
 
-    // 悬浮球直径（与 view_floating_ball.xml 保持一致）
-    private val ballSizeDp = 96
-
     fun show() {
-        if (isAdded) {
-            ballView?.visibility = View.VISIBLE
-            return
-        }
+        if (isAdded) return
 
         val themedContext = ContextThemeWrapper(context, R.style.Theme_DrawHelper)
-        val view = LayoutInflater.from(themedContext).inflate(R.layout.view_floating_ball, null)
+        val view = LayoutInflater.from(themedContext).inflate(R.layout.view_drawing_overlay, null)
 
-        val marginPx = dpToPx(12)
-        val (screenW, screenH) = getScreenSize()
-        val ballSizePx = dpToPx(ballSizeDp)
+        val drawingView = view.findViewById<DrawingOverlayView>(R.id.drawingView)
+        val btnColorRed = view.findViewById<MaterialButton>(R.id.btnColorRed)
+        val btnColorBlue = view.findViewById<MaterialButton>(R.id.btnColorBlue)
+        val btnUndo = view.findViewById<MaterialButton>(R.id.btnUndo)
+        val btnClear = view.findViewById<MaterialButton>(R.id.btnClear)
+        val btnCancel = view.findViewById<MaterialButton>(R.id.btnCancel)
+        val btnNext = view.findViewById<MaterialButton>(R.id.btnNext)
+
+        val borderPx = (3 * context.resources.displayMetrics.density).toInt()
+        val whiteColor = ColorStateList.valueOf(Color.WHITE)
+
+        fun updateColorButtons(isRedSelected: Boolean) {
+            btnColorRed.strokeWidth = if (isRedSelected) borderPx else 0
+            btnColorRed.strokeColor = whiteColor
+            btnColorRed.alpha = if (isRedSelected) 1.0f else 0.55f
+
+            btnColorBlue.strokeWidth = if (!isRedSelected) borderPx else 0
+            btnColorBlue.strokeColor = whiteColor
+            btnColorBlue.alpha = if (!isRedSelected) 1.0f else 0.55f
+        }
+
+        // 默认使用红笔（圈出参考整体）
+        drawingView.setStrokeColor(DrawingOverlayView.COLOR_RED)
+        updateColorButtons(isRedSelected = true)
+
+        btnColorRed.setOnClickListener {
+            drawingView.setStrokeColor(DrawingOverlayView.COLOR_RED)
+            updateColorButtons(isRedSelected = true)
+        }
+        btnColorBlue.setOnClickListener {
+            drawingView.setStrokeColor(DrawingOverlayView.COLOR_BLUE)
+            updateColorButtons(isRedSelected = false)
+        }
+
+        btnUndo.setOnClickListener { drawingView.undo() }
+        btnClear.setOnClickListener { drawingView.clear() }
+        btnCancel.setOnClickListener {
+            remove()
+            onCancel()
+        }
+        btnNext.setOnClickListener {
+            if (!drawingView.hasStrokes()) {
+                Toast.makeText(context, "请先用红笔或蓝笔圈出画面区域", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val loc = IntArray(2)
+            drawingView.getLocationOnScreen(loc)
+            val result = DrawingResult(
+                strokes = drawingView.exportStrokes(),
+                strokeWidthPx = drawingView.strokeWidthPx,
+                offsetX = loc[0],
+                offsetY = loc[1],
+                viewWidth = drawingView.width,
+                viewHeight = drawingView.height
+            )
+            remove()
+            onConfirm(result)
+        }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW - ballSizePx - marginPx
-            y = screenH / 2 - ballSizePx / 2
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
-        setupTouchListener(view, params)
         windowManager.addView(view, params)
-        ballView = view
-        layoutParams = params
+        rootView = view
         isAdded = true
     }
 
-    fun setVisible(visible: Boolean) {
-        ballView?.visibility = if (visible) View.VISIBLE else View.GONE
-    }
-
     fun remove() {
-        snapAnimator?.cancel()
-        snapAnimator = null
-        if (isAdded && ballView != null) {
-            runCatching { windowManager.removeView(ballView) }
+        if (isAdded && rootView != null) {
+            runCatching { windowManager.removeView(rootView) }
         }
-        ballView = null
-        layoutParams = null
+        rootView = null
         isAdded = false
-    }
-
-    private fun setupTouchListener(view: View, params: WindowManager.LayoutParams) {
-        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-        var downRawX = 0f
-        var downRawY = 0f
-        var startX = 0
-        var startY = 0
-        var isDragging = false
-
-        view.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    snapAnimator?.cancel()
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    startX = params.x
-                    startY = params.y
-                    isDragging = false
-                    true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downRawX).toInt()
-                    val dy = (event.rawY - downRawY).toInt()
-                    if (!isDragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                        isDragging = true
-                    }
-                    if (isDragging) {
-                        val (screenW, screenH) = getScreenSize()
-                        val viewW = if (view.width > 0) view.width else dpToPx(ballSizeDp)
-                        val viewH = if (view.height > 0) view.height else dpToPx(ballSizeDp)
-                        params.x = (startX + dx).coerceIn(0, (screenW - viewW).coerceAtLeast(0))
-                        params.y = (startY + dy).coerceIn(0, (screenH - viewH).coerceAtLeast(0))
-                        if (isAdded) {
-                            windowManager.updateViewLayout(view, params)
-                        }
-                    }
-                    true
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!isDragging) {
-                        onBallClick()
-                    } else {
-                        snapToEdge(view, params)
-                    }
-                    true
-                }
-
-                else -> false
-            }
-        }
-    }
-
-    private fun snapToEdge(view: View, params: WindowManager.LayoutParams) {
-        val (screenW, _) = getScreenSize()
-        val viewW = if (view.width > 0) view.width else dpToPx(ballSizeDp)
-        val marginPx = dpToPx(12)
-        val centerX = params.x + viewW / 2
-        val targetX = if (centerX < screenW / 2) {
-            marginPx
-        } else {
-            (screenW - viewW - marginPx).coerceAtLeast(marginPx)
-        }
-
-        snapAnimator?.cancel()
-        snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
-            duration = 200L
-            addUpdateListener { anim ->
-                if (!isAdded) return@addUpdateListener
-                params.x = anim.animatedValue as Int
-                runCatching { windowManager.updateViewLayout(view, params) }
-            }
-            start()
-        }
-    }
-
-    private fun getScreenSize(): Pair<Int, Int> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
-            bounds.width() to bounds.height()
-        } else {
-            val dm = context.resources.displayMetrics
-            dm.widthPixels to dm.heightPixels
-        }
-    }
-
-    private fun dpToPx(dp: Int): Int {
-        return (dp * context.resources.displayMetrics.density).toInt()
     }
 }
