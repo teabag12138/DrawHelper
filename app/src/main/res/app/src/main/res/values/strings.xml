@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">绘画助手</string>
-    <string name="default_prompt_text">请帮我分析图中红圈标出的绘画部位，指出在结构、透视、光影或线条上的问题，并给出具体的修改建议：</string>
-</resources>
