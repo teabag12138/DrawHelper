@@ -10,9 +10,12 @@ import com.example.drawhelper.data.PromptPrefs
 import java.io.File
 
 /**
- * 分享工具：拼接提示词 -> 写入剪贴板兜底 -> 通过 FileProvider + ACTION_SEND 分享给 AI
+ * 分享工具：拼接提示词 -> 写入剪贴板兜底 -> 直接调起 Gemini App（未安装时回退系统分享）
  */
 object AiShareHelper {
+
+    // Google Gemini 官方 App 包名
+    private const val GEMINI_PACKAGE = "com.google.android.apps.bard"
 
     fun shareToAi(context: Context, imageFile: File, userInput: String) {
         val defaultPrompt = PromptPrefs.getDefaultPrompt(context).trim()
@@ -24,20 +27,19 @@ object AiShareHelper {
             else -> "$defaultPrompt\n\n$extraQuestion"
         }
 
-        // 1. 先复制到系统剪贴板作为兜底（部分 AI App 接收图片分享时会忽略文字，可直接粘贴）
+        // 1. 先复制到系统剪贴板作为兜底（若 Gemini 只接收图片未自动填入文字，可直接粘贴）
         if (finalPrompt.isNotEmpty()) {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("绘画助手提示词", finalPrompt))
         }
 
-        // 2. 生成安全共享的 FileProvider Uri
+        // 2. 生成 FileProvider 安全共享 Uri
         val imageUri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
             imageFile
         )
 
-        // 3. 构造系统分享 Intent（同时携带图片与文字，并附带 ClipData 保证 Android 10+ 权限和预览正常）
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, imageUri)
@@ -46,19 +48,31 @@ object AiShareHelper {
             }
             clipData = ClipData.newUri(context.contentResolver, "圈选截图", imageUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
-        val chooser = Intent.createChooser(sendIntent, "选择要发送的 AI 软件").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
         Toast.makeText(
             context,
-            "提示词已复制到剪贴板，若 AI 未自动填入可直接粘贴",
-            Toast.LENGTH_LONG
+            "提示词已复制到剪贴板，正在打开 Gemini...",
+            Toast.LENGTH_SHORT
         ).show()
 
-        context.startActivity(chooser)
+        // 3. 优先直接打开 Gemini App；如果失败再弹出系统分享菜单兜底
+        try {
+            context.grantUriPermission(
+                GEMINI_PACKAGE,
+                imageUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            sendIntent.setPackage(GEMINI_PACKAGE)
+            context.startActivity(sendIntent)
+        } catch (e: Exception) {
+            sendIntent.setPackage(null)
+            val chooser = Intent.createChooser(sendIntent, "选择要发送的 AI 软件").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+        }
     }
 }
